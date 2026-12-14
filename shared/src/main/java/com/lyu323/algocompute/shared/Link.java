@@ -18,6 +18,7 @@ import java.nio.charset.Charset;
 public final class Link implements Closeable {
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
+    private static final int MAX_LINE = 2 * 1024 * 1024; // 防止畸形长行吃光内存
     private final BufferedReader in;
     private final BufferedWriter out;
     private Socket tcp;
@@ -30,15 +31,15 @@ public final class Link implements Closeable {
     }
 
     public static Link fromTcp(Socket s) throws IOException {
-        Link l = new Link(new BufferedReader(new InputStreamReader(s.getInputStream(), UTF8)),
-                new BufferedWriter(new OutputStreamWriter(s.getOutputStream(), UTF8)));
+        Link l = new Link(new BufferedReader(new InputStreamReader(s.getInputStream(), UTF8), 8192),
+                new BufferedWriter(new OutputStreamWriter(s.getOutputStream(), UTF8), 8192));
         l.tcp = s;
         return l;
     }
 
     public static Link fromBluetooth(BluetoothSocket s) throws IOException {
-        Link l = new Link(new BufferedReader(new InputStreamReader(s.getInputStream(), UTF8)),
-                new BufferedWriter(new OutputStreamWriter(s.getOutputStream(), UTF8)));
+        Link l = new Link(new BufferedReader(new InputStreamReader(s.getInputStream(), UTF8), 8192),
+                new BufferedWriter(new OutputStreamWriter(s.getOutputStream(), UTF8), 8192));
         l.bt = s;
         return l;
     }
@@ -46,7 +47,10 @@ public final class Link implements Closeable {
     /** 发送一条消息（同步，保证多线程写不交错）。 */
     public synchronized void send(JSONObject o) throws IOException {
         if (closed) throw new IOException("link closed");
-        out.write(o.toString());
+        if (o == null) return;
+        String s = o.toString();
+        if (s.length() > MAX_LINE) throw new IOException("message too large");
+        out.write(s);
         out.write('\n');
         out.flush();
     }
@@ -55,6 +59,7 @@ public final class Link implements Closeable {
     public JSONObject recv() throws IOException {
         String line = in.readLine();
         if (line == null) return null;
+        if (line.length() > MAX_LINE) throw new IOException("line too large");
         line = line.trim();
         if (line.isEmpty()) return recv();
         try { return new JSONObject(line); }

@@ -36,12 +36,13 @@ jobs:
         run: |
           set -e
           mkdir -p apk
-          cp client/build/outputs/apk/debug/client-debug.apk apk/AlgoCompute-Client-v2.0.0-debug.apk
-          cp runner/build/outputs/apk/debug/runner-debug.apk apk/AlgoCompute-Runner-v2.0.0-debug.apk
+          rm -f apk/*.apk
+          cp client/build/outputs/apk/debug/client-debug.apk apk/AlgoCompute-Client-v3.0.0-debug.apk
+          cp runner/build/outputs/apk/debug/runner-debug.apk apk/AlgoCompute-Runner-v3.0.0-debug.apk
           sha256sum apk/*.apk
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add apk/*.apk gradlew gradlew.bat gradle/wrapper
+          git add -A apk/ gradlew gradlew.bat gradle/wrapper
           git commit -m "ci: publish client and runner APK [skip ci]" || echo "nothing to commit"
           git push
 

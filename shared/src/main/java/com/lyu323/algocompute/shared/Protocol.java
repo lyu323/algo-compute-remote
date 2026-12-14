@@ -10,36 +10,63 @@ public final class Protocol {
 
     public static final int DEFAULT_PORT = 8080;
     public static final int DISCOVERY_PORT = 18080;
-    public static final String DISCOVERY_REQUEST = "ALGO_DISCOVER_V2";
-    public static final String DISCOVERY_REPLY_PREFIX = "ALGO_HERE_V2 ";
+    public static final String DISCOVERY_REQUEST = "ALGO_DISCOVER_V3";
+    public static final String DISCOVERY_REPLY_PREFIX = "ALGO_HERE_V3 ";
     public static final String BT_SERVICE_NAME = "AlgoComputeRunner";
     public static final String BT_UUID = "fa87c0d0-afac-11de-8a39-0800200c9a66";
 
     public static final String TYPE_TASK = "task";
+    public static final String TYPE_CANCEL = "cancel";
+    public static final String TYPE_CANCELLED = "cancelled";
+    public static final String TYPE_CAPS = "caps";
+    public static final String TYPE_CAPS_REPLY = "caps_reply";
     public static final String TYPE_PING = "ping";
     public static final String TYPE_PONG = "pong";
     public static final String TYPE_ACK = "ack";
     public static final String TYPE_LOG = "log";
+    public static final String TYPE_PROGRESS = "progress";
     public static final String TYPE_RESULT = "result";
     public static final String TYPE_ERROR = "error";
 
-    /** 图一六项 + 五项扩展内核 + 自定义组合 / 一键全套。 */
+    /** 图一六项 + 扩展内核 + 组合任务。 */
     public static final String[] TASK_IDS = {
             "prime_single", "prime_4thread", "monte_carlo", "matrix", "quicksort", "fft",
-            "sha256", "cache", "alu", "binary_search", "custom", "all"
+            "sha256", "cache", "alu", "binary_search",
+            "merge_sort", "heap_sort", "radix_sort", "kmp", "bfs", "nqueens", "mandelbrot",
+            "miller_rabin", "gauss", "crc32", "aes", "deflate", "stream", "integral",
+            "life", "fib_big",
+            "custom", "suite", "all"
     };
     public static final String[] TASK_NAMES = {
             "素数-单线程", "素数-4线程", "蒙特卡洛π", "原生矩阵乘法", "快速排序", "手写FFT",
-            "SHA-256吞吐", "缓存访存", "整数ALU", "二分查找", "自定义组合", "一键全套"
+            "SHA-256吞吐", "缓存访存", "整数ALU", "二分查找",
+            "归并排序", "堆排序", "基数排序", "KMP匹配", "图BFS", "N皇后回溯", "曼德博集合",
+            "Miller-Rabin", "高斯消元", "CRC32校验", "AES加密", "Deflate压缩", "内存带宽",
+            "数值积分", "生命游戏", "大整数Fib",
+            "自定义组合", "标准套装", "一键全套"
     };
     public static final String[] TASK_UNITS = {
             "MOPS", "MOPS", "MOPS", "MOPS", "MOPS", "MOPS",
-            "MB/s", "MOPS", "MOPS", "MOPS", "MOPS", "分"
+            "MOPS", "MOPS", "MOPS", "MOPS",
+            "MOPS", "MOPS", "MOPS", "MOPS", "MOPS", "MOPS", "MOPS",
+            "MOPS", "MOPS", "MB/s", "MB/s", "MB/s", "MB/s",
+            "MOPS", "MOPS", "MOPS",
+            "MOPS", "MOPS", "分"
     };
 
-    /** 可作为自定义组合成员的内核。 */
+    /** 可作为自定义组合成员的全部内核。 */
     public static final String[] CUSTOM_KERNELS = {
-            "alu", "sha256", "cache", "binary_search", "monte_carlo", "prime_single", "fft", "matrix"
+            "prime_single", "prime_4thread", "monte_carlo", "matrix", "quicksort", "fft",
+            "sha256", "cache", "alu", "binary_search",
+            "merge_sort", "heap_sort", "radix_sort", "kmp", "bfs", "nqueens", "mandelbrot",
+            "miller_rabin", "gauss", "crc32", "aes", "deflate", "stream", "integral",
+            "life", "fib_big"
+    };
+
+    /** 标准套装：图一六项 + 四项扩展。 */
+    public static final String[] SUITE_KERNELS = {
+            "prime_single", "prime_4thread", "monte_carlo", "matrix", "quicksort", "fft",
+            "sha256", "cache", "alu", "binary_search"
     };
 
     private Protocol() {}
@@ -54,7 +81,36 @@ public final class Protocol {
         return "MOPS";
     }
 
-    /** 客户端可调的全部参数，运行端完全按指令执行，不在本地写死算力规模。 */
+    /** 清洗用户输入：支持 IP、域名、带 http(s) 前缀、带端口、带路径的穿透地址。 */
+    public static String cleanHost(String raw) {
+        if (raw == null) return "127.0.0.1";
+        String s = raw.trim();
+        if (s.isEmpty()) return "127.0.0.1";
+        int scheme = s.indexOf("://");
+        if (scheme >= 0) s = s.substring(scheme + 3);
+        int slash = s.indexOf('/');
+        if (slash >= 0) s = s.substring(0, slash);
+        // 去掉明显的协议端口残留如 ":8080/" 已由上面处理
+        s = s.replaceAll("\\s+", "");
+        if (s.isEmpty()) return "127.0.0.1";
+        return s;
+    }
+
+    /** 从 "域名:端口" 中拆出端口；无端口或 IPv6 时返回 -1。 */
+    public static int splitPort(String host) {
+        int last = host.lastIndexOf(':');
+        if (last <= 0 || host.indexOf(':') != last) return -1; // IPv6 不拆
+        try {
+            int p = Integer.parseInt(host.substring(last + 1).trim());
+            return (p > 0 && p <= 65535) ? p : -1;
+        } catch (Exception e) { return -1; }
+    }
+
+    public static String stripPort(String host) {
+        int p = splitPort(host);
+        return p < 0 ? host : host.substring(0, host.lastIndexOf(':'));
+    }
+
     public static JSONObject defaultParams() {
         JSONObject p = new JSONObject();
         try {
@@ -66,6 +122,15 @@ public final class Protocol {
             p.put("extIters", 200000);
             p.put("threads", 4);
             p.put("repeat", 1);
+            p.put("nqueensN", 12);
+            p.put("mandelSize", 128);
+            p.put("mandelIters", 200);
+            p.put("graphN", 512);
+            p.put("gaussN", 100);
+            p.put("lifeN", 96);
+            p.put("lifeGens", 120);
+            p.put("kmpLen", 100000);
+            p.put("fibCount", 3000);
             p.put("customKernels", "alu,sha256,cache,binary_search");
             p.put("label", "");
         } catch (JSONException ignored) { }
@@ -89,10 +154,6 @@ public final class Protocol {
             d.put("cores", Runtime.getRuntime().availableProcessors());
         } catch (JSONException ignored) { }
         return d;
-    }
-
-    public static String deviceShort(Context c) {
-        return SysInfo.deviceLine();
     }
 
     public static JSONObject msg(String type) {
