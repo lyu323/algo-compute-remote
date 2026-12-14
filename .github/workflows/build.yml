@@ -1,0 +1,54 @@
+name: Build Client & Runner APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle 8.6
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.6'
+
+      - name: Generate Gradle wrapper
+        run: gradle wrapper --gradle-version 8.6 --distribution-type bin
+
+      - name: Build both APKs
+        run: ./gradlew :client:assembleDebug :runner:assembleDebug --stacktrace
+
+      - name: Publish APKs back to repository
+        run: |
+          set -e
+          mkdir -p apk
+          cp client/build/outputs/apk/debug/client-debug.apk apk/AlgoCompute-Client-v2.0.0-debug.apk
+          cp runner/build/outputs/apk/debug/runner-debug.apk apk/AlgoCompute-Runner-v2.0.0-debug.apk
+          sha256sum apk/*.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apk/*.apk gradlew gradlew.bat gradle/wrapper
+          git commit -m "ci: publish client and runner APK [skip ci]" || echo "nothing to commit"
+          git push
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: algo-compute-two-apks
+          path: |
+            client/build/outputs/apk/debug/client-debug.apk
+            runner/build/outputs/apk/debug/runner-debug.apk
