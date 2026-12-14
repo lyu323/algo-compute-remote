@@ -230,6 +230,7 @@ public class RunnerService extends Service {
             o.put("device", device);
             o.put("cores", Runtime.getRuntime().availableProcessors());
             o.put("bluetooth", bluetoothOn);
+            o.put("engineVersion", Protocol.ENGINE_VERSION);
             JSONArray arr = new JSONArray();
             String[] ids = Bench.kernelIds(), names = Bench.kernelNames();
             for (int i = 0; i < ids.length; i++) {
@@ -298,7 +299,19 @@ public class RunnerService extends Service {
                             }
                         };
                         JSONObject res = Bench.execute(task, p, sink, cancelFlag);
-                        try { res.put("device", device); } catch (Exception ignored) { }
+                        try {
+                            res.put("device", device);
+                            if (Protocol.TYPE_RESULT.equals(res.optString("type", ""))) {
+                                res.put("tempNow", SysInfo.temperature());
+                                res.put("freqNow", SysInfo.cpuFreqMhz());
+                                res.put("battery", SysInfo.battery(RunnerService.this));
+                                float[] mm = SysInfo.memory();
+                                res.put("memNow", Math.round(mm[2] * 10) / 10.0);
+                                res.put("kernelVersion", SysInfo.kernelVersion());
+                                res.put("uptimeHours", Math.round(SysInfo.uptimeHours() * 10) / 10.0);
+                                res.put("engineVersion", Protocol.ENGINE_VERSION);
+                            }
+                        } catch (Exception ignored) { }
                         if (Protocol.TYPE_RESULT.equals(res.optString("type", ""))) {
                             lastResult = res;
                             taskCount++;

@@ -254,7 +254,10 @@ public class MainActivity extends Activity {
                 + "\n设备：" + SysInfo.deviceLine()
                 + "\n处理器：" + SysInfo.cpuModel()
                 + "\nABI：" + SysInfo.abi()
-                + " · 核心 " + Runtime.getRuntime().availableProcessors());
+                + " · 核心 " + Runtime.getRuntime().availableProcessors()
+                + "\n内核：" + SysInfo.kernelVersion()
+                + "\n已开机 " + String.format(Locale.US, "%.1f", SysInfo.uptimeHours())
+                + " 小时 · 引擎 v" + Protocol.ENGINE_VERSION);
 
         long[] cur = SysInfo.cpuSnapshot();
         float u = SysInfo.cpuUsage(prevCpu, cur);
@@ -285,12 +288,27 @@ public class MainActivity extends Activity {
         if (!alive || r == null) return;
         long score = r.optLong("score", 0);
         resultTv.setText(String.format(Locale.US, "%,d 分 · %s", score, r.optString("rank", "")));
-        summaryTv.setText(String.format(Locale.US,
-                "%s · %d 项内核 · %d ms · %.2f %s · %s ops · %d 线程 · 重复 %d 次\n%s\n设备：%s",
+        StringBuilder s = new StringBuilder();
+        s.append(String.format(Locale.US,
+                "%s · %d 项内核 · %d ms · %.2f %s · %s ops · %s · 重复 %d 次\n%s",
                 r.optString("name", ""), r.optInt("kernelCount", 0), r.optLong("elapsedMs", 0),
                 r.optDouble("throughput", 0), r.optString("unit", ""),
-                Bench.humanOps(r.optLong("ops", 0)), r.optInt("threads", 1), r.optInt("repeat", 1),
-                r.optString("detail", ""), r.optString("device", "")));
+                Bench.humanOps(r.optLong("ops", 0)), r.optString("mode", ""), r.optInt("repeat", 1),
+                r.optString("detail", "")));
+        if (r.has("stability")) s.append(String.format(Locale.US,
+                "\n稳定性 %.1f%% · %s · 峰值下降 %.1f%% · 温度 %.1f→%.1f°C · 均频 %d MHz",
+                r.optDouble("stability", 0), r.optString("thermalLevel", ""),
+                r.optDouble("peakDrop", 0), r.optDouble("tempStart", 0),
+                r.optDouble("tempEnd", 0), r.optInt("freqAvg", 0)));
+        else if (r.has("tempNow")) s.append(String.format(Locale.US,
+                "\n设备温度 %.1f°C · 频率 %s · 内存 %.1f%% · 电池 %s",
+                r.optDouble("tempNow", 0),
+                r.optInt("freqNow", 0) > 0 ? r.optInt("freqNow", 0) + " MHz" : "受限",
+                r.optDouble("memNow", 0), r.optString("battery", "")));
+        s.append(String.format(Locale.US, "\n参考基线 %.1f%% · 引擎 v%s · 设备：%s",
+                r.optDouble("referenceRatio", 0), r.optString("engineVersion", ""),
+                r.optString("device", "")));
+        summaryTv.setText(s.toString());
         List<String> names = new ArrayList<>();
         List<Double> vals = new ArrayList<>();
         JSONArray arr = r.optJSONArray("items");

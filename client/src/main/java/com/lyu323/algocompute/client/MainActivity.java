@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothDevice;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -26,6 +27,7 @@ import com.lyu323.algocompute.shared.Discovery;
 import com.lyu323.algocompute.shared.Link;
 import com.lyu323.algocompute.shared.Protocol;
 import com.lyu323.algocompute.shared.SysInfo;
+import com.lyu323.algocompute.shared.TrendChart;
 import com.lyu323.algocompute.shared.Ui;
 
 import org.json.JSONArray;
@@ -58,12 +60,13 @@ public class MainActivity extends Activity {
     private JSONObject lastResult;
 
     private final JSONObject params = Protocol.defaultParams();
-    private EditText hostEdit, portEdit, kernelsEdit, labelEdit;
+    private EditText hostEdit, portEdit, kernelsEdit, labelEdit, durationEdit;
     private TextView connStatus, cpuTv, logTv, resultTitle, resultBody, progressTv, capsTv;
-    private TextView connectBtn, autoBtn;
+    private TextView connectBtn, autoBtn, deviceTv, compareTv;
     private LinearLayout resultItems, historyList;
     private ProgressBar progressBar;
     private BarChart barChart;
+    private TrendChart trendChart;
     private long[] prevCpu;
     private int heartBeat = 0;
     private String lastHost = "127.0.0.1";
@@ -123,11 +126,29 @@ public class MainActivity extends Activity {
             float[] m = SysInfo.memory();
             cpuTv.setText(u < 0 ? "实时CPU占用：读取失败" : String.format(Locale.US,
                     "实时CPU占用：%.1f%%  ·  内存 %.0f%%  ·  %s", u, m[2], SysInfo.deviceLine()));
+            refreshDeviceInfo(m, u);
             if (++heartBeat % 15 == 0 && link != null && !connecting.get())
                 sendSimple(Protocol.msg(Protocol.TYPE_PING));
             h.postDelayed(this, 1000);
         }
     };
+
+    private void refreshDeviceInfo(float[] m, float cpu) {
+        if (!alive || deviceTv == null) return;
+        int f = SysInfo.cpuFreqMhz();
+        float t = SysInfo.temperature();
+        deviceTv.setText("型号：" + SysInfo.deviceLine()
+                + "\n处理器：" + SysInfo.cpuModel()
+                + "\nABI：" + SysInfo.abi()
+                + "\n内存：" + String.format(Locale.US, "%.0f / %.0f MB (%.0f%%)", m[1], m[0], m[2])
+                + "\nCPU：".concat(cpu < 0 ? "读取失败" : String.format(Locale.US, "%.1f%%", cpu))
+                + " · 频率：" + (f > 0 ? f + " MHz" : "受限")
+                + "\n温度：" + (t >= 0 ? String.format(Locale.US, "%.1f°C", t) : "受限")
+                + " · 电池：" + SysInfo.battery(this)
+                + "\n内核：" + SysInfo.kernelVersion()
+                + "\n已开机：" + String.format(Locale.US, "%.1f", SysInfo.uptimeHours())
+                + " 小时 · 引擎 v" + Protocol.ENGINE_VERSION);
+    }
 
     private android.view.View buildUi() {
         ScrollView sc = new ScrollView(this);
@@ -207,6 +228,15 @@ public class MainActivity extends Activity {
         conn.addView(tip);
         root.addView(conn);
 
+        // 设备信息（借鉴 GitHub 开源跑分项目的 Device Info 模块）
+        LinearLayout dev = Ui.card(this);
+        dev.addView(Ui.label(this, "设备信息 · 本机"));
+        deviceTv = Ui.text(this, "", 11, Ui.TEXT, false);
+        deviceTv.setLineSpacing(Ui.dp(this, 3), 1f);
+        deviceTv.setPadding(0, Ui.dp(this, 8), 0, 0);
+        dev.addView(deviceTv);
+        root.addView(dev);
+
         connectBtn.setOnClickListener(v -> toggleConnect());
         discoverBtn.setOnClickListener(v -> discover());
         btBtn.setOnClickListener(v -> pickBluetooth());
@@ -253,6 +283,12 @@ public class MainActivity extends Activity {
         custom.addView(kernelsEdit);
         labelEdit = edit("备注（可选）", false);
         custom.addView(labelEdit);
+        TextView dlabel = Ui.label(this, "节流稳定性测试时长（秒，3–60）");
+        dlabel.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
+        custom.addView(dlabel);
+        durationEdit = edit("10", true);
+        durationEdit.setLayoutParams(Ui.matchWidth(0, this));
+        custom.addView(durationEdit);
         root.addView(custom);
 
         // 任务按钮
@@ -309,15 +345,33 @@ public class MainActivity extends Activity {
         resultItems = Ui.column(this);
         resultItems.setPadding(0, Ui.dp(this, 6), 0, 0);
         res.addView(resultItems);
-        TextView exportBtn = Ui.button(this, "复制结果文本", Ui.CARD2, Ui.GREEN);
-        exportBtn.setLayoutParams(Ui.matchWidth(0, this));
-        exportBtn.setOnClickListener(v -> exportResult());
-        res.addView(exportBtn);
+        LinearLayout exportRow = Ui.row(this);
+        String[] fmts = {"复制TXT", "导出CSV", "导出JSON", "分享"};
+        int[] fmtColors = {Ui.GREEN, Ui.ACCENT, Ui.PURPLE, Ui.YELLOW};
+        for (int i = 0; i < fmts.length; i++) {
+            final int mode = i;
+            TextView b = Ui.button(this, fmts[i], Ui.CARD2, fmtColors[i]);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            p.setMargins(0, Ui.dp(this, 8), Ui.dp(this, 4), 0);
+            b.setLayoutParams(p);
+            b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
+            b.setOnClickListener(v -> exportResult(mode));
+            exportRow.addView(b);
+        }
+        res.addView(exportRow);
         root.addView(res);
 
-        // 历史
+        // 历史 / 趋势 / 与上次对比（借鉴 GitHub 开源跑分项目的 History + Trend）
         LinearLayout hist = Ui.card(this);
-        hist.addView(Ui.label(this, "历史成绩（点击回看）"));
+        hist.addView(Ui.label(this, "历史成绩 · 趋势与对比"));
+        compareTv = Ui.text(this, "暂无对比数据", 11.5f, Ui.ACCENT, true);
+        compareTv.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 4));
+        hist.addView(compareTv);
+        trendChart = new TrendChart(this);
+        trendChart.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 90)));
+        hist.addView(trendChart);
         historyList = Ui.column(this);
         historyList.setPadding(0, Ui.dp(this, 8), 0, 0);
         hist.addView(historyList);
@@ -625,6 +679,10 @@ public class MainActivity extends Activity {
             params.put("customKernels", kernelsEdit.getText().toString().trim());
             String lab = labelEdit.getText().toString().trim();
             params.put("label", "备注（可选）".equals(lab) ? "" : lab);
+            int sec = 10;
+            try { sec = Integer.parseInt(durationEdit.getText().toString().trim()); }
+            catch (Exception ignored) { }
+            params.put("durationMs", Math.max(3, Math.min(60, sec)) * 1000);
         } catch (Exception ignored) { }
         String id = Long.toHexString(System.nanoTime());
         lastTaskId = id;
@@ -656,7 +714,8 @@ public class MainActivity extends Activity {
             case Protocol.TYPE_CAPS_REPLY: {
                 int n = o.optJSONArray("kernels") == null ? 0 : o.optJSONArray("kernels").length();
                 capsTv.setText("运行端能力：" + n + " 项内核 · " + o.optInt("cores", 0) + " 核 · 端口 "
-                        + o.optInt("port", lastPort) + " · 蓝牙 " + (o.optBoolean("bluetooth", false) ? "开" : "关"));
+                        + o.optInt("port", lastPort) + " · 蓝牙 " + (o.optBoolean("bluetooth", false) ? "开" : "关")
+                        + " · 引擎 v" + o.optString("engineVersion", "?"));
                 appendLog("✓ 能力查询：" + n + " 项内核");
                 break;
             }
@@ -704,6 +763,33 @@ public class MainActivity extends Activity {
         String detail = r.optString("detail", "");
         if (!detail.isEmpty()) b.append(detail).append('\n');
         b.append("校验和：").append(r.optLong("checksum", 0));
+        b.append("\n模式：").append(r.optString("mode", "—"))
+                .append(" · 相对参考基线：").append(r.optDouble("referenceRatio", 0)).append("%")
+                .append(" · 引擎 v").append(r.optString("engineVersion", "—"));
+        if (r.has("stability")) {
+            b.append(String.format(Locale.US,
+                    "\n稳定性：%.1f%% · %s · 峰值下降 %.1f%% · 温度 %.1f→%.1f°C · 均频 %d MHz",
+                    r.optDouble("stability", 0), r.optString("thermalLevel", ""),
+                    r.optDouble("peakDrop", 0), r.optDouble("tempStart", 0),
+                    r.optDouble("tempEnd", 0), r.optInt("freqAvg", 0)));
+            JSONArray ss = r.optJSONArray("samples");
+            if (ss != null && ss.length() > 0) {
+                StringBuilder line = new StringBuilder("\n采样：");
+                for (int i = 0; i < ss.length(); i += Math.max(1, ss.length() / 6)) {
+                    JSONObject q = ss.optJSONObject(i);
+                    if (q == null) continue;
+                    if (line.length() > 4) line.append("  ");
+                    line.append(String.format(Locale.US, "%.0fMOPS/%.0f°C",
+                            q.optDouble("throughput", 0), q.optDouble("temp", 0)));
+                }
+                b.append(line);
+            }
+        } else if (r.has("tempNow")) {
+            b.append(String.format(Locale.US, "\n运行端状态：%.1f°C · %s · 内存 %.1f%% · 电池 %s",
+                    r.optDouble("tempNow", 0),
+                    r.optInt("freqNow", 0) > 0 ? r.optInt("freqNow", 0) + " MHz" : "频率受限",
+                    r.optDouble("memNow", 0), r.optString("battery", "")));
+        }
         resultBody.setText(b.toString());
         resultItems.removeAllViews();
         barChart.clear();
@@ -737,6 +823,39 @@ public class MainActivity extends Activity {
             if (history.size() > 8) history.remove(history.size() - 1);
         }
         renderHistory();
+        renderComparison(r);
+        renderTrend();
+    }
+
+    private static String major(String v) {
+        int i = v == null ? -1 : v.indexOf('.');
+        return i > 0 ? v.substring(0, i) : (v == null ? "?" : v);
+    }
+
+    private void renderComparison(JSONObject r) {
+        if (compareTv == null) return;
+        JSONObject prev = null;
+        for (int i = 1; i < history.size(); i++) {
+            JSONObject q = history.get(i);
+            if (q != r && q.optString("task", "").equals(r.optString("task", ""))) { prev = q; break; }
+        }
+        if (prev == null) { compareTv.setText("同任务暂无上一次成绩可比"); return; }
+        double p = prev.optLong("score", 0), c = r.optLong("score", 0);
+        if (p <= 0) { compareTv.setText("上一次成绩无效，无法对比"); return; }
+        double d = (c - p) / p * 100;
+        String same = major(prev.optString("engineVersion", "")).equals(major(r.optString("engineVersion", "")))
+                ? "" : "（引擎大版本不同，仅供参考）";
+        compareTv.setText(String.format(Locale.US,
+                "对比上次 %s：%,d → %,d 分  ·  %+.1f%% %s",
+                r.optString("name", ""), (long) p, (long) c, d, same));
+        compareTv.setTextColor(d >= 0 ? Ui.GREEN : Ui.RED);
+    }
+
+    private void renderTrend() {
+        if (trendChart == null) return;
+        List<Long> v = new ArrayList<>();
+        for (int i = history.size() - 1; i >= 0; i--) v.add(history.get(i).optLong("score", 0));
+        trendChart.setData(v);
     }
 
     private void renderHistory() {
@@ -754,16 +873,82 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void exportResult() {
-        if (lastResult == null) { status("暂无结果可复制", Ui.YELLOW); return; }
-        String text = resultTitle.getText() + "\n" + resultBody.getText();
+    private String exportText(int mode) {
+        JSONObject r = lastResult;
+        if (r == null) return "";
+        if (mode == 2) {
+            try { return r.toString(2); } catch (Exception e) { return r.toString(); }
+        }
+        if (mode != 1) return "算法算力 · 跑分报告\n" + resultTitle.getText() + "\n"
+                + resultBody.getText() + "\n\n分项明细：\n" + itemsText(r);
+        StringBuilder b = new StringBuilder();
+        b.append("engine,task,name,device,mode,threads,repeat,score,rank,elapsed_ms,ops,throughput,unit,")
+                .append("kernel,kernel_name,kernel_unit,kernel_ms,kernel_throughput,kernel_score,checksum\n");
+        String base = q(r.optString("engineVersion", "")) + "," + q(r.optString("task", "")) + ","
+                + q(r.optString("name", "")) + "," + q(r.optString("device", "")) + ","
+                + q(r.optString("mode", "")) + "," + r.optInt("threads", 0) + ","
+                + r.optInt("repeat", 0) + "," + r.optLong("score", 0) + ","
+                + q(r.optString("rank", "")) + "," + r.optLong("elapsedMs", 0) + ","
+                + r.optLong("ops", 0) + "," + r.optDouble("throughput", 0) + ","
+                + q(r.optString("unit", "")) + ",";
+        JSONArray arr = r.optJSONArray("items");
+        if (arr == null || arr.length() == 0) {
+            b.append(base).append("\n");
+        } else {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject it = arr.optJSONObject(i);
+                if (it == null) continue;
+                b.append(base).append(q(it.optString("task", ""))).append(",")
+                        .append(q(it.optString("name", ""))).append(",")
+                        .append(q(it.optString("unit", ""))).append(",")
+                        .append(it.optLong("ms", 0)).append(",")
+                        .append(it.optDouble("throughput", 0)).append(",")
+                        .append(it.optDouble("score", 0)).append(",")
+                        .append(r.optLong("checksum", 0)).append("\n");
+            }
+        }
+        return b.toString();
+    }
+
+    private String itemsText(JSONObject r) {
+        StringBuilder b = new StringBuilder();
+        JSONArray arr = r.optJSONArray("items");
+        if (arr == null) return "";
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject it = arr.optJSONObject(i);
+            if (it == null) continue;
+            b.append(String.format(Locale.US, "%s · %.2f %s · %d ms · %.0f 分 · %s\n",
+                    it.optString("name", ""), it.optDouble("throughput", 0),
+                    it.optString("unit", ""), it.optLong("ms", 0),
+                    it.optDouble("score", 0), it.optString("detail", "")));
+        }
+        return b.toString();
+    }
+
+    private static String q(String s) {
+        return "\"" + s.replace("\"", "\"\"").replace("\n", " ") + "\"";
+    }
+
+    private void exportResult(int mode) {
+        if (lastResult == null) { status("暂无结果可导出", Ui.YELLOW); return; }
+        String text = exportText(mode);
+        String label = mode == 1 ? "CSV" : (mode == 2 ? "JSON" : "TXT");
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("算法算力结果", text));
-            status("结果已复制到剪贴板", Ui.GREEN);
-            appendLog("✓ 结果文本已复制");
+            if (mode == 3) {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_SUBJECT, "算法算力跑分报告");
+                send.putExtra(Intent.EXTRA_TEXT, text);
+                startActivity(Intent.createChooser(send, "分享跑分报告"));
+                status("已调起分享（文本同时已复制）", Ui.GREEN);
+            } else {
+                status(label + " 已复制到剪贴板", Ui.GREEN);
+            }
+            appendLog("✓ 导出 " + label + " · " + text.length() + " 字符");
         } catch (Exception e) {
-            status("复制失败：" + e.getMessage(), Ui.RED);
+            status("导出失败：" + e.getMessage(), Ui.RED);
         }
     }
 

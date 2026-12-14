@@ -8,6 +8,11 @@ import org.json.JSONObject;
 /** 客户端 ↔ 运行端 的行式 JSON 协议、任务字典与默认参数。 */
 public final class Protocol {
 
+    /** 引擎版本：历史成绩只在同一 MAJOR 内比较，避免口径变化导致误判。 */
+    public static final String ENGINE_VERSION = "3.1.0";
+    /** 相对性能参考基线（6000 分 = 100%）。 */
+    public static final double REFERENCE_SCORE = 6000.0;
+
     public static final int DEFAULT_PORT = 8080;
     public static final int DISCOVERY_PORT = 18080;
     public static final String DISCOVERY_REQUEST = "ALGO_DISCOVER_V3";
@@ -34,7 +39,7 @@ public final class Protocol {
             "sha256", "cache", "alu", "binary_search",
             "merge_sort", "heap_sort", "radix_sort", "kmp", "bfs", "nqueens", "mandelbrot",
             "miller_rabin", "gauss", "crc32", "aes", "deflate", "stream", "integral",
-            "life", "fib_big",
+            "life", "fib_big", "throttle",
             "custom", "suite", "all"
     };
     public static final String[] TASK_NAMES = {
@@ -42,7 +47,7 @@ public final class Protocol {
             "SHA-256吞吐", "缓存访存", "整数ALU", "二分查找",
             "归并排序", "堆排序", "基数排序", "KMP匹配", "图BFS", "N皇后回溯", "曼德博集合",
             "Miller-Rabin", "高斯消元", "CRC32校验", "AES加密", "Deflate压缩", "内存带宽",
-            "数值积分", "生命游戏", "大整数Fib",
+            "数值积分", "生命游戏", "大整数Fib", "节流稳定性",
             "自定义组合", "标准套装", "一键全套"
     };
     public static final String[] TASK_UNITS = {
@@ -50,7 +55,7 @@ public final class Protocol {
             "MOPS", "MOPS", "MOPS", "MOPS",
             "MOPS", "MOPS", "MOPS", "MOPS", "MOPS", "MOPS", "MOPS",
             "MOPS", "MOPS", "MB/s", "MB/s", "MB/s", "MB/s",
-            "MOPS", "MOPS", "MOPS",
+            "MOPS", "MOPS", "MOPS", "MOPS",
             "MOPS", "MOPS", "分"
     };
 
@@ -131,6 +136,7 @@ public final class Protocol {
             p.put("lifeGens", 120);
             p.put("kmpLen", 100000);
             p.put("fibCount", 3000);
+            p.put("durationMs", 10000);
             p.put("customKernels", "alu,sha256,cache,binary_search");
             p.put("label", "");
         } catch (JSONException ignored) { }

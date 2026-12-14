@@ -8,10 +8,23 @@ android {
         applicationId 'com.lyu323.algocompute.runner'
         minSdk 21
         targetSdk 34
-        versionCode 3
-        versionName '3.0.0'
+        versionCode 4
+        versionName '3.1.0'
     }
-    buildTypes { release { minifyEnabled false } }
+
+    // 固定自签名密钥：保证每次构建签名一致，可直接覆盖升级
+    signingConfigs {
+        algo {
+            storeFile file('../signing/algo-compute.jks')
+            storePassword 'algocompute2026'
+            keyAlias 'algocompute'
+            keyPassword 'algocompute2026'
+        }
+    }
+    buildTypes {
+        debug { signingConfig signingConfigs.algo }
+        release { signingConfig signingConfigs.algo; minifyEnabled false }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

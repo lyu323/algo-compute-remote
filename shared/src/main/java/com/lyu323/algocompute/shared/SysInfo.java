@@ -139,6 +139,19 @@ public final class SysInfo {
         return Build.CPU_ABI;
     }
 
+    public static String kernelVersion() {
+        String s = readFirstLine("/proc/version");
+        return s == null ? "未知" : s;
+    }
+
+    /** 开机时长（小时）。 */
+    public static float uptimeHours() {
+        String s = readFirstLine("/proc/uptime");
+        try {
+            return Float.parseFloat(s == null ? "0" : s.trim().split("\\s+")[0]) / 3600f;
+        } catch (Exception e) { return 0; }
+    }
+
     public static String deviceLine() {
         return Build.MANUFACTURER + " " + Build.MODEL + " · "
                 + Runtime.getRuntime().availableProcessors() + " 核 · Android " + Build.VERSION.RELEASE;

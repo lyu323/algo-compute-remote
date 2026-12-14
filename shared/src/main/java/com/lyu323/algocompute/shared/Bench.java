@@ -812,6 +812,7 @@ public final class Bench {
 
     /** 执行一条任务指令，返回可回传的 result JSON（device 由调用方补充）。 */
     public static JSONObject execute(String task, JSONObject p, Sink sink, AtomicBoolean cancel) {
+        if ("throttle".equals(task)) return executeThrottle(p, sink, cancel);
         JSONObject res = Protocol.msg(Protocol.TYPE_RESULT);
         long wall = System.nanoTime();
         List<Item> items = new ArrayList<>();
@@ -872,6 +873,9 @@ public final class Bench {
             res.put("detail", detailOf(task, p, items));
             res.put("items", arr);
             res.put("kernelCount", items.size());
+            res.put("engineVersion", Protocol.ENGINE_VERSION);
+            res.put("mode", threads <= 1 ? "单核" : (threads + " 核并行"));
+            res.put("referenceRatio", Math.round(score / Protocol.REFERENCE_SCORE * 1000) / 10.0);
             if (sink != null) sink.log("任务完成 · 综合 " + score + " 分 · 总耗时 " + totalMs + " ms");
         } catch (Cancelled c) {
             JSONObject o = Protocol.msg(Protocol.TYPE_CANCELLED);
@@ -891,6 +895,144 @@ public final class Bench {
         try { res.put("wallMs", (System.nanoTime() - wall) / 1000000L); }
         catch (JSONException ignored) { }
         return res;
+    }
+
+    /** 持续负载 + 温度/频率采样，做节流与稳定性分析（借鉴 XThrottlingTest 思路）。 */
+    private static JSONObject executeThrottle(JSONObject p, Sink sink, AtomicBoolean cancel) {
+        JSONObject res = Protocol.msg(Protocol.TYPE_RESULT);
+        int duration = Math.max(3000, Math.min(60000, ip(p, "durationMs", 10000)));
+        int threads = clamp(ip(p, "threads", 4), 1, MAX_THREADS);
+        final long perWindow = 300000; // 每窗口固定 ALU 迭代数
+        List<Double> thr = new ArrayList<>(), temps = new ArrayList<>(), freqs = new ArrayList<>();
+        long wall = System.nanoTime();
+        try {
+            res.put("task", "throttle");
+            res.put("name", Protocol.taskName("throttle"));
+            res.put("label", Protocol.getStr(p, "label", ""));
+            res.put("threads", threads);
+            res.put("repeat", 1);
+            res.put("engineVersion", Protocol.ENGINE_VERSION);
+            res.put("mode", threads <= 1 ? "单核" : (threads + " 核并行"));
+            if (sink != null) sink.log("开始节流稳定性测试 · " + duration / 1000 + " 秒 · " + threads + " 线程");
+
+            int windows = Math.max(3, duration / 500);
+            JSONArray samples = new JSONArray();
+            long totalOps = 0, checksum = 0;
+            for (int w = 0; w < windows; w++) {
+                if (cancel != null && cancel.get()) throw new Cancelled();
+                long t = System.nanoTime();
+                checksum += parallel(perWindow, threads, (start, count) -> {
+                    long x = 0x123456789abcdefL ^ (start + 1), acc = 0;
+                    for (long i = 0; i < count; i++) {
+                        x ^= x << 13; x ^= x >>> 7; x ^= x << 17;
+                        acc += x ^ (x >>> 31);
+                    }
+                    return acc;
+                });
+                long ns = System.nanoTime() - t;
+                long ops = perWindow * 4L;
+                totalOps += ops;
+                double v = (ops / 1e6) / Math.max(0.001, ns / 1e9);
+                float temp = SysInfo.temperature();
+                int freq = SysInfo.cpuFreqMhz();
+                thr.add(v);
+                temps.add((double) temp);
+                freqs.add((double) freq);
+                JSONObject s = new JSONObject();
+                s.put("t", w * 500);
+                s.put("throughput", Math.round(v * 100) / 100.0);
+                s.put("temp", temp);
+                s.put("freq", freq);
+                samples.put(s);
+                if (sink != null) {
+                    sink.progress("节流采样 " + (w + 1) + "/" + windows, (w + 1) * 100 / windows);
+                    sink.log(String.format(Locale.US, "  窗口 %d/%d · %.1f MOPS · %s · %s",
+                            w + 1, windows, v,
+                            temp >= 0 ? String.format(Locale.US, "%.1f°C", temp) : "温度受限",
+                            freq > 0 ? freq + " MHz" : "频率受限"));
+                }
+            }
+            double peak = 0, sum = 0, last = 0;
+            for (double v : thr) { peak = Math.max(peak, v); sum += v; last = v; }
+            double avg = sum / thr.size();
+            double stability = peak > 0 ? last / peak * 100 : 0;
+            double peakDrop = peak > 0 ? (peak - Math.min(peak, minOf(thr))) / peak * 100 : 0;
+            long score = Math.round(peak / 60.0 * 1000);
+            double tempStart = temps.get(0), tempEnd = temps.get(temps.size() - 1);
+            double freqAvg = 0;
+            for (double f : freqs) freqAvg += f;
+            freqAvg /= freqs.size();
+
+            JSONArray arr = new JSONArray();
+            JSONObject it = new JSONObject();
+            it.put("task", "throttle");
+            it.put("name", "节流稳定性");
+            it.put("unit", "MOPS");
+            it.put("ops", totalOps);
+            it.put("ms", (System.nanoTime() - wall) / 1000000L);
+            it.put("throughput", Math.round(avg * 100) / 100.0);
+            it.put("score", score);
+            it.put("checksum", checksum);
+            it.put("detail", windows + " 个采样窗口 · 每窗口 30 万轮 ALU");
+            arr.put(it);
+
+            res.put("ok", true);
+            res.put("elapsedMs", (System.nanoTime() - wall) / 1000000L);
+            res.put("ops", totalOps);
+            res.put("throughput", Math.round(avg * 100) / 100.0);
+            res.put("unit", "MOPS");
+            res.put("score", score);
+            res.put("rank", thermalLevel(stability));
+            res.put("checksum", checksum);
+            res.put("detail", String.format(Locale.US,
+                    "稳定性 %.1f%% · 峰值下降 %.1f%% · 温度 %.1f→%.1f°C · 均频 %.0f MHz",
+                    stability, peakDrop, tempStart, tempEnd, freqAvg));
+            res.put("items", arr);
+            res.put("kernelCount", 1);
+            res.put("stability", Math.round(stability * 10) / 10.0);
+            res.put("peakDrop", Math.round(peakDrop * 10) / 10.0);
+            res.put("thermalLevel", thermalLevel(stability));
+            res.put("tempStart", tempStart);
+            res.put("tempEnd", tempEnd);
+            res.put("freqAvg", Math.round(freqAvg));
+            res.put("samples", samples);
+            res.put("referenceRatio", Math.round(score / Protocol.REFERENCE_SCORE * 1000) / 10.0);
+            res.put("wallMs", (System.nanoTime() - wall) / 1000000L);
+            if (sink != null) sink.log("节流测试完成 · 稳定性 " + thermalLevel(stability));
+            return res;
+        } catch (Cancelled c) {
+            JSONObject o = Protocol.msg(Protocol.TYPE_CANCELLED);
+            try { o.put("ok", false); o.put("task", "throttle"); o.put("message", "任务已取消"); }
+            catch (JSONException ignored) { }
+            if (sink != null) sink.log("✗ 任务已取消");
+            return o;
+        } catch (Exception e) {
+            try {
+                res = Protocol.msg(Protocol.TYPE_ERROR);
+                res.put("ok", false);
+                res.put("task", "throttle");
+                res.put("message", String.valueOf(e.getMessage()));
+            } catch (JSONException ignored) { }
+            return res;
+        }
+    }
+
+    private static double minOf(List<Double> l) {
+        double m = Double.MAX_VALUE;
+        for (double v : l) m = Math.min(m, v);
+        return m;
+    }
+
+    /** 稳定性等级（参考 XThrottlingTest 的分级口径）。 */
+    public static String thermalLevel(double s) {
+        if (s >= 95) return "优秀 · 无节流";
+        if (s >= 90) return "很好 · 极轻微";
+        if (s >= 85) return "良好 · 轻度节流";
+        if (s >= 80) return "一般 · 中度节流";
+        if (s >= 75) return "警告 · 明显节流";
+        if (s >= 70) return "节流 · 显著下降";
+        if (s >= 65) return "重度节流";
+        return "严重节流";
     }
 
     private static String detailOf(String task, JSONObject p, List<Item> items) {
